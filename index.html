@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 留学定制引擎 (多模型 & 动态文书版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+        
+        body { font-family: 'Noto Sans SC', sans-serif; background-color: #f8fafc; color: #1e293b; }
+        .chart-container { position: relative; width: 100%; max-width: 500px; margin: 0 auto; height: 350px; max-height: 400px; background: white; padding: 1rem; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        @media (min-width: 768px) { .chart-container { height: 400px; } }
+        .tab-btn.active { background-color: #0f766e; color: white; border-color: #0f766e; }
+        .tab-btn { transition: all 0.3s ease; }
+        .program-card { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+        .program-card:hover { transform: translateY(-4px); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); }
+        .req-list li::before { content: "▪"; color: #0ea5e9; font-weight: bold; display: inline-block; width: 1em; margin-left: -1em; }
+        .req-list { padding-left: 1.5em; }
+        .modal-bg { background-color: rgba(15, 23, 42, 0.7); backdrop-filter: blur(4px); }
+        .pulse-loader { width: 60px; height: 60px; border-radius: 50%; background-color: #0f766e; animation: pulse 1.5s infinite cubic-bezier(0.66, 0, 0, 1); }
+        @keyframes pulse { to { box-shadow: 0 0 0 45px rgba(15, 118, 110, 0); } }
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #0f766e; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .ai-content h3 { font-size: 1.125rem; font-weight: 700; color: #0f766e; margin-top: 1rem; margin-bottom: 0.5rem; }
+        .ai-content p { margin-bottom: 0.75rem; line-height: 1.6; color: #334155; }
+        .ai-content ul { padding-left: 1.5rem; margin-bottom: 1rem; list-style-type: disc; color: #334155;}
+        .ai-content li { margin-bottom: 0.25rem; }
+        .ai-content strong { color: #0f172a; }
+        .drop-zone { border: 2px dashed #cbd5e1; transition: all 0.3s ease; }
+        .drop-zone.dragover { border-color: #0f766e; background-color: #f0fdfa; }
+        
+        @media print {
+            @page { margin: 1.5cm; size: auto; }
+            html, body, main, #dashboard-view, section {
+                background-color: white !important; height: auto !important; min-height: auto !important; max-height: none !important;
+                overflow: visible !important; display: block !important; position: static !important; margin: 0 !important; padding: 0 !important;
+            }
+            body { flex-direction: initial !important; }
+            .no-print { display: none !important; }
+            .grid, .lg\:grid-cols-2, .md\:grid-cols-2, .grid-cols-2 { display: block !important; width: 100% !important; }
+            .grid > div { display: block !important; width: 100% !important; margin-bottom: 1.5rem !important; }
+            #program-grid { display: block !important; }
+            .program-card { display: block !important; width: 100% !important; margin-bottom: 2.5rem !important; page-break-inside: avoid !important; break-inside: avoid !important; border: 1px solid #cbd5e1 !important; box-shadow: none !important; overflow: visible !important; height: auto !important; }
+            #profileRadarChart { display: none !important; }
+            #print-chart-img { display: block !important; width: 100% !important; max-width: 500px !important; height: auto !important; margin: 0 auto !important; page-break-inside: avoid !important; }
+            .chart-container { display: block !important; height: auto !important; box-shadow: none !important; border: none !important; padding: 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+            * { -webkit-print-color-adjust: exact !important; color-adjust: exact !important; print-color-adjust: exact !important; }
+        }
+    </style>
+</head>
+<body class="antialiased pb-20 relative min-h-screen flex flex-col">
+
+    <div id="print-banner" class="fixed top-0 left-0 w-full bg-teal-600 text-white text-center py-3 z-[60] hidden shadow-md px-4 flex flex-col md:flex-row items-center justify-center gap-4 print:hidden">
+        <span class="text-sm md:text-base">🖨️ <b>全览打印模式：</b>请使用键盘 <b>Ctrl+P</b> (Win) 或 <b>Cmd+P</b> (Mac) 保存为 PDF。如果上方弹出打印窗口，请直接操作。</span>
+        <button onclick="exitPrintMode()" class="bg-white text-teal-800 px-5 py-1.5 rounded-full text-sm font-bold shadow hover:bg-slate-100 transition-colors whitespace-nowrap">退出全览</button>
+    </div>
+
+    <div id="toast-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 px-6 py-4 rounded-xl shadow-xl z-50 transition-all duration-300 opacity-0 pointer-events-none flex items-center gap-3 w-11/12 max-w-lg">
+        <span class="text-2xl" id="toast-icon">⚠️</span>
+        <div class="flex-grow">
+            <h4 class="font-bold" id="toast-title">提示</h4>
+            <p class="text-sm mt-1" id="toast-msg" style="word-break: break-all; max-height: 100px; overflow-y: auto;">信息</p>
+        </div>
+        <button onclick="hideToast()" class="font-bold p-1 hover:opacity-75">&times;</button>
+    </div>
+
+    <header class="bg-white shadow-sm sticky top-0 z-40 no-print">
+        <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col md:flex-row justify-between items-center gap-4">
+            <h1 class="text-2xl font-bold text-teal-800 cursor-pointer flex items-center gap-2" onclick="resetApp()">
+                <span>🎓</span> AI 留学定制引擎 <span class="text-xs bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full">Multi-Model 支持</span>
+            </h1>
+            <div class="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+                <select id="api-provider" class="w-full sm:w-auto px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none bg-slate-50 font-medium">
+                    <option value="gemini">Gemini (自带联网搜索)</option>
+                    <option value="openai">OpenAI (ChatGPT / gpt-4o)</option>
+                    <option value="deepseek">DeepSeek (性价比/高智商)</option>
+                </select>
+                <input type="password" id="custom-api-key" placeholder="在此粘贴对应的 API Key" class="w-full sm:w-64 px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none placeholder-slate-400 bg-slate-50">
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow max-w-6xl mx-auto px-4 mt-8 w-full space-y-12 relative">
+
+        <section id="input-view" class="max-w-3xl mx-auto block no-print">
+            <div class="text-center mb-8">
+                <h2 class="text-4xl font-extrabold text-slate-800 mb-4">多维度背景与偏好录入</h2>
+                <p class="text-slate-600">上传简历、补充个人闪光点、并锁定您的梦中情校。AI 将为您出具专属报告。</p>
+            </div>
+
+            <div class="bg-white rounded-2xl shadow-sm p-8 border border-slate-200">
+                <form id="profile-form" class="space-y-6">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-2">姓名 / 昵称</label>
+                            <input type="text" id="input-name" required value="张昊然" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-2">本科专业</label>
+                            <input type="text" id="input-major" required value="政治经济学" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-2">GPA 及 评分制</label>
+                            <div class="flex items-center gap-2">
+                                <input type="number" id="input-gpa" step="0.01" min="0" required value="3.75" class="w-1/2 px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none" title="您的实际GPA" placeholder="实际得分">
+                                <span class="text-slate-500 font-bold">/</span>
+                                <input type="number" id="input-gpa-scale" step="0.01" min="1" required value="4.0" class="w-1/2 px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none" title="满分制 (如 4, 5, 100)" placeholder="满分制">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-2">目标申请方向 (可自由输入)</label>
+                            <input type="text" id="input-direction" required value="量化公共政策 / 计算社会科学" class="w-full px-4 py-2 border border-teal-400 bg-teal-50 rounded-lg focus:ring-2 focus:ring-teal-600 outline-none font-medium text-teal-900">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-2">本科院校含金量 (美国高校招生官视角)</label>
+                            <select id="input-univ-tier" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none bg-white text-sm">
+                                <option value="98" selected>【S级】顶级海本 (US Top30/UK G5) / 清北 / 顶尖中外合办 (DKU, NYU上海)</option>
+                                <option value="90">【A级】优秀海本 (QS Top100) / 陆本C9 / 优秀中外合办 (港中深, 宁诺等)</option>
+                                <option value="82">【B级】陆本 985 / 顶尖 211 (含顶级财经/政法/外语院校)</option>
+                                <option value="75">【C级】陆本普通 211 / 头部双非一本</option>
+                                <option value="65">【D级】其他海外院校 / 陆本普通双非</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold text-amber-700 mb-2 flex items-center gap-1"><span>🎯</span> 重点关注的梦中情校 (必填优先)</label>
+                            <input type="text" id="input-dream-schools" value="JHU, Yale, UChicago, Georgetown, Harvard" placeholder="例如: JHU, Yale, UChicago" class="w-full px-4 py-2 border border-amber-300 bg-amber-50 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none font-medium text-amber-900 placeholder-amber-300">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">
+                            上传个人简历 (PDF/TXT) <span class="text-xs text-slate-400 font-normal ml-1">纯前端本地解析，保障隐私</span>
+                        </label>
+                        <div id="drop-zone" class="drop-zone mt-1 flex justify-center px-6 pt-5 pb-6 rounded-lg bg-slate-50 relative cursor-pointer hover:bg-slate-100">
+                            <div class="space-y-1 text-center">
+                                <div class="text-4xl mb-2">📄</div>
+                                <div class="flex text-sm text-slate-600 justify-center">
+                                    <label for="file-upload" class="relative cursor-pointer bg-transparent rounded-md font-medium text-teal-600 hover:text-teal-500 focus-within:outline-none">
+                                        <span id="upload-label-text">点击上传正式简历</span>
+                                        <input id="file-upload" name="file-upload" type="file" class="sr-only" accept=".pdf,.txt">
+                                    </label>
+                                    <p class="pl-1 pt-1 pointer-events-none">或拖拽文件到此处</p>
+                                </div>
+                                <p class="text-xs text-slate-500" id="file-name-display">支持 PDF, TXT 格式 (必需)</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">补充背景信息 (展示真实性格与动机)</label>
+                        <p class="text-xs text-slate-500 mb-2 leading-relaxed">请写下简历中未体现的<strong>兴趣爱好、社会关怀、遇到的挫折、转专业初衷</strong>等，AI 会将其转化为文书优势。</p>
+                        <textarea id="input-supplementary" rows="3" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none text-sm leading-relaxed" placeholder="例如：我平时喜欢打网球和摄影。我一直很关注气候变化问题..."></textarea>
+                    </div>
+
+                    <button type="submit" id="submit-btn" class="w-full bg-teal-700 text-white font-bold py-4 px-4 rounded-xl hover:bg-teal-800 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex justify-center items-center gap-2 text-lg">
+                        <span>🔍</span> 智能融合解析并生成 12 校定制报告
+                    </button>
+                    <p class="text-xs text-center text-slate-400 mt-2">提示：仅 Gemini 模式原生支持实时联网。OpenAI / DeepSeek 将基于其海量训练数据生成精准推荐。</p>
+                </form>
+            </div>
+        </section>
+
+        <!-- ==================== VIEW 2: DASHBOARD ==================== -->
+        <section id="dashboard-view" class="hidden space-y-12">
+            
+            <div class="flex justify-between items-center no-print">
+                <button onclick="resetApp()" class="text-sm font-semibold text-slate-500 hover:text-teal-600 transition-colors flex items-center gap-1">
+                    <span>←</span> 返回修改条件
+                </button>
+                <button onclick="printReport()" class="bg-slate-800 text-white px-5 py-2 rounded-lg font-bold hover:bg-slate-700 transition-all shadow-md hover:shadow-lg flex items-center gap-2">
+                    🖨️ 导出 / 打印本报告 (PDF)
+                </button>
+            </div>
+
+            <!-- Profile Analysis -->
+            <section>
+                <div class="bg-white rounded-2xl shadow-sm p-8 border border-slate-100">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+                        <div>
+                            <h2 class="text-3xl font-bold text-slate-800 mb-4">立体背景评估与策略定位</h2>
+                            <p class="text-slate-600 mb-6 leading-relaxed" id="dynamic-summary"></p>
+                            <div class="grid grid-cols-2 gap-4">
+                                <div class="bg-teal-50 p-4 rounded-xl">
+                                    <div class="text-teal-600 text-sm font-bold mb-1">重点目标院校</div>
+                                    <div class="text-md font-black text-teal-900" id="dream-schools-display">--</div>
+                                </div>
+                                <div class="bg-sky-50 p-4 rounded-xl">
+                                    <div class="text-sky-600 text-sm font-bold mb-1">核心申请方向</div>
+                                    <div class="text-lg font-black text-sky-900 truncate" id="score-dir-display">--</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex justify-center w-full relative">
+                            <div class="chart-container">
+                                <canvas id="profileRadarChart"></canvas>
+                                <!-- ⭐ 专供打印渲染使用的静态图片元素 -->
+                                <img id="print-chart-img" class="hidden" alt="Profile Radar Chart">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Program Directory -->
+            <section id="program-directory">
+                <div class="mb-8 text-center">
+                    <h2 class="text-3xl font-bold text-slate-800 mb-4">AI 智能精选 12 校列表</h2>
+                    <p class="text-slate-500 max-w-2xl mx-auto">
+                        已优先将您的“梦中情校”纳入匹配范围，并结合软硬特质自动划分了录取梯度。
+                    </p>
+                </div>
+
+                <div id="tier-tabs" class="flex justify-center space-x-2 md:space-x-4 mb-8 no-print">
+                    <button onclick="filterPrograms('reach')" id="btn-reach" class="tab-btn active px-6 py-2 rounded-full border-2 border-teal-700 font-semibold text-sm md:text-base shadow-sm">🚀 冲刺档 (Reach)</button>
+                    <button onclick="filterPrograms('match')" id="btn-match" class="tab-btn px-6 py-2 rounded-full border-2 border-slate-300 text-slate-600 font-semibold text-sm md:text-base hover:border-teal-600 hover:text-teal-700">🎯 稳妥档 (Match)</button>
+                    <button onclick="filterPrograms('safety')" id="btn-safety" class="tab-btn px-6 py-2 rounded-full border-2 border-slate-300 text-slate-600 font-semibold text-sm md:text-base hover:border-teal-600 hover:text-teal-700">🛡️ 保底档 (Safety)</button>
+                </div>
+
+                <div id="program-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <!-- JS populated -->
+                </div>
+            </section>
+        </section>
+
+    </main>
+
+    <!-- Global Fullscreen Loading Overlay -->
+    <div id="globalLoading" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-sm flex items-center justify-center transition-opacity duration-300">
+        <div class="text-center flex flex-col items-center">
+            <div class="pulse-loader mb-8"></div>
+            <h3 class="text-2xl font-bold text-white mb-2" id="loadingTitle">正在处理数据...</h3>
+            <p class="text-teal-200 max-w-md mx-auto leading-relaxed" id="loadingDesc">请稍候。</p>
+        </div>
+    </div>
+
+    <!-- Dynamic SOP Modal -->
+    <div id="aiModal" class="fixed inset-0 z-50 hidden modal-bg flex items-center justify-center p-4 opacity-0 transition-opacity duration-300 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col transform scale-95 transition-transform duration-300" id="aiModalContent">
+            
+            <div class="flex justify-between items-center p-6 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+                <div class="flex items-center gap-3">
+                    <span class="text-2xl">✨</span>
+                    <div>
+                        <h3 class="text-xl font-bold text-slate-800">深度文书灵感引擎</h3>
+                        <p class="text-sm text-slate-500" id="aiModalSubtitle">定制化策略构建中...</p>
+                    </div>
+                </div>
+                <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-2xl font-bold p-2 leading-none">&times;</button>
+            </div>
+
+            <div class="p-6 overflow-y-auto flex-grow relative" id="aiModalBody">
+                
+                <div id="aiPersonaLoading" class="flex flex-col items-center justify-center py-12 space-y-4">
+                    <div class="loader"></div>
+                    <p class="text-teal-700 font-medium">AI 正在深度研读您的简历，为您量身定制 4 个专属的文书切入人设...</p>
+                </div>
+
+                <div id="aiPersonaSelection" class="hidden py-2">
+                    <div class="text-center mb-6">
+                        <h4 class="text-lg font-bold text-slate-800">请选择最符合您心意的“专属文书人设”</h4>
+                        <p class="text-sm text-slate-500 mt-1">以下选项是 AI 根据您的经历独家定制的，选择后将依此生成详细大纲。</p>
+                    </div>
+                    <div id="dynamic-persona-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <div id="aiLoading" class="hidden flex-col items-center justify-center py-12 space-y-4">
+                    <div class="loader"></div>
+                    <p class="text-teal-700 font-medium">正在根据选定的人设撰写千字文书策略大纲...</p>
+                </div>
+                
+                <div id="aiResultWrapper" class="hidden">
+                    <div class="flex justify-end mb-2 border-b border-slate-100 pb-2">
+                        <button onclick="copySOPToClipboard()" class="text-sm font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-md flex items-center gap-1 transition-colors">
+                            📋 一键复制文本
+                        </button>
+                    </div>
+                    <div id="aiResult" class="ai-content bg-white"></div>
+                </div>
+
+                <div id="aiError" class="hidden py-8 text-center text-red-600">
+                    <p class="text-4xl mb-2">⚠️</p><p class="font-bold">生成失败</p><p class="text-sm mt-1" id="aiErrorMessage">请稍后重试</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 提示组件 ---
+        let toastTimeout;
+        function showToast(message, type = 'error') {
+            const toast = document.getElementById('toast-container');
+            const icon = document.getElementById('toast-icon');
+            const title = document.getElementById('toast-title');
+            
+            document.getElementById('toast-msg').innerHTML = message;
+            toast.className = `fixed top-4 left-1/2 transform -translate-x-1/2 px-6 py-4 rounded-xl shadow-xl z-50 transition-all duration-300 flex items-center gap-3 w-11/12 max-w-lg ${ type === 'error' ? 'bg-red-50 border-l-4 border-red-500 text-red-700' : 'bg-emerald-50 border-l-4 border-emerald-500 text-emerald-700' }`;
+            icon.innerText = type === 'error' ? '⚠️' : '✅';
+            title.innerText = type === 'error' ? '出现错误' : '操作成功';
+            title.className = `font-bold ${type === 'error' ? 'text-red-800' : 'text-emerald-800'}`;
+
+            toast.classList.remove('opacity-0', 'pointer-events-none'); toast.classList.add('opacity-100');
+            clearTimeout(toastTimeout); toastTimeout = setTimeout(hideToast, type === 'error' ? 12000 : 3000); 
+        }
+
+        function hideToast() {
+            const toast = document.getElementById('toast-container');
+            toast.classList.remove('opacity-100'); toast.classList.add('opacity-0', 'pointer-events-none');
+        }
+
+        // --- 全局状态 ---
+        let currentUser = { parsedResumeText: "", supplementaryInfo: "", dreamSchools: "" };
+        let currentFilteredPrograms = []; 
+        let radarChartInstance = null;
+        let activeProgramForSOP = null; 
+        
+        // --- 本地存储管理 ---
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedKey = localStorage.getItem('api_key');
+            const savedProvider = localStorage.getItem('api_provider');
+            if (savedKey) {
+                const el = document.getElementById('custom-api-key');
+                if(el) el.value = savedKey;
+            }
+            if (savedProvider) {
+                const el = document.getElementById('api-provider');
+                if(el) el.value = savedProvider;
+            }
+        });
+
+        function getAPIConfig() {
+            const key = document.getElementById('custom-api-key')?.value?.trim() || "";
+            const provider = document.getElementById('api-provider')?.value || "gemini";
+            return { key, provider };
+        }
+
+        // --- 智能化简历特质评分算法 ---
+        function calculateProfileScores(user) {
+            const text = (user.parsedResumeText + " " + user.supplementaryInfo).toLowerCase();
+            const univScore = (user.univTier || 82) / 10;
+            
+            const safeGpa = isNaN(user.gpa) ? 0 : user.gpa;
+            const safeScale = (isNaN(user.gpaScale) || user.gpaScale === 0) ? 4.0 : user.gpaScale;
+            const gpaScore = Math.min(10, (safeGpa / safeScale) * 10);
+
+            const hardSkillKeywords = ['r语言', 'python', 'java', 'c++', 'sql', 'tableau', 'excel', '统计', '计量', '数据分析', '建模', '算法', '定量', 'quantitative', 'data', 'stata', 'spss'];
+            let hardSkillMatches = 0;
+            if (/\br\b/.test(text) || text.includes('r语言')) hardSkillMatches += 2; 
+            hardSkillKeywords.forEach(kw => { if (text.includes(kw)) hardSkillMatches++; });
+            const hardSkillScore = Math.min(10, 6.0 + hardSkillMatches * 0.5);
+
+            const researchKeywords = ['研究', '实习', '报告', '论文', '助理', '实验室', '调查', '政策', '分析', '项目', '学术', 'research', 'intern', 'assistant', 'paper', 'project'];
+            let researchMatches = 0;
+            researchKeywords.forEach(kw => { if (text.includes(kw)) researchMatches++; });
+            const researchScore = Math.min(10, 6.5 + researchMatches * 0.5);
+
+            const softKeywords = ['主席', '组织', '领导', '志愿者', '爱好', '协会', '代表', '创始人', '策划', '沟通', '协调', 'leader', 'president', 'founder', 'volunteer', 'organize'];
+            let softMatches = 0;
+            softKeywords.forEach(kw => { if (text.includes(kw)) softMatches++; });
+            const suppBonus = (user.supplementaryInfo || "").length > 20 ? 1 : 0;
+            const softScore = Math.min(10, 6.0 + softMatches * 0.5 + suppBonus);
+
+            return [univScore, gpaScore, hardSkillScore, researchScore, softScore].map(s => Number(s.toFixed(1)));
+        }
+
+        // --- 多模型统一调用接口 ---
+        async function callLLM(systemPrompt, userPrompt, config) {
+            const { provider, key } = config;
+            let endpoint, payload, headers;
+
+            if (provider === 'gemini') {
+                endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
+                payload = {
+                    contents: [{ parts: [{ text: userPrompt }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    tools: [{ "google_search": {} }] 
+                };
+                headers = { "Content-Type": "application/json" };
+            } 
+            else if (provider === 'openai' || provider === 'deepseek') {
+                endpoint = provider === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions';
+                let modelName = provider === 'openai' ? 'gpt-4o' : 'deepseek-chat';
+                payload = {
+                    model: modelName,
+                    messages: [
+                        { role: "system", content: systemPrompt },
+                        { role: "user", content: userPrompt }
+                    ],
+                    response_format: { type: "json_object" } 
+                };
+                headers = { "Content-Type": "application/json", "Authorization": `Bearer ${key}` };
+            }
+
+            let delays = [1000, 2000, 4000];
+            let responseText = "";
+            
+            for (let i = 0; i <= delays.length; i++) {
+                try {
+                    const response = await fetch(endpoint, { method: "POST", headers: headers, body: JSON.stringify(payload) });
+                    if (!response.ok) {
+                        const errDetails = await response.text();
+                        throw new Error(`HTTP ${response.status}: ${errDetails}`);
+                    }
+                    const data = await response.json();
+                    
+                    if (provider === 'gemini') {
+                        responseText = data.candidates[0].content.parts[0].text;
+                    } else {
+                        responseText = data.choices[0].message.content;
+                    }
+                    break;
+                } catch (error) {
+                    if (i === delays.length) throw error;
+                    await new Promise(resolve => setTimeout(resolve, delays[i]));
+                }
+            }
+            return responseText;
+        }
+
+        // --- PDF 解析逻辑 ---
+        const dropZone = document.getElementById('drop-zone');
+        const fileUploadInput = document.getElementById('file-upload');
+        const fileNameDisplay = document.getElementById('file-name-display');
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => { dropZone?.addEventListener(eventName, preventDefaults, false); document.body.addEventListener(eventName, preventDefaults, false); });
+        function preventDefaults (e) { e.preventDefault(); e.stopPropagation(); }
+        ['dragenter', 'dragover'].forEach(eventName => dropZone?.addEventListener(eventName, () => dropZone.classList.add('dragover'), false));
+        ['dragleave', 'drop'].forEach(eventName => dropZone?.addEventListener(eventName, () => dropZone.classList.remove('dragover'), false));
+        dropZone?.addEventListener('drop', (e) => handleFiles(e.dataTransfer.files), false);
+        fileUploadInput?.addEventListener('change', (e) => handleFiles(e.target.files), false);
+
+        async function handleFiles(files) {
+            if (files.length === 0) return;
+            const file = files[0];
+            if (fileNameDisplay) fileNameDisplay.innerHTML = `正在解析文件: <span class="font-bold text-teal-600">${file.name}</span>... <div class="inline-block loader w-3 h-3 border-2 ml-1"></div>`;
+            
+            try {
+                if (file.type === "application/pdf" || file.name.toLowerCase().endsWith('.pdf')) {
+                    const arrayBuffer = await file.arrayBuffer();
+                    if (typeof pdfjsLib === 'undefined') throw new Error("PDF库加载未完成。");
+                    const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+                    let fullText = "";
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const content = await page.getTextContent();
+                        fullText += content.items.map(item => item.str).join(" ") + " \n";
+                    }
+                    currentUser.parsedResumeText = fullText;
+                } else if (file.type === "text/plain" || file.name.toLowerCase().endsWith('.txt')) {
+                    currentUser.parsedResumeText = await file.text();
+                } else { throw new Error("仅支持 PDF 或 TXT 格式。"); }
+                
+                if(currentUser.parsedResumeText.length > 6000) currentUser.parsedResumeText = currentUser.parsedResumeText.substring(0, 6000) + "...(已截断)";
+                if (fileNameDisplay) fileNameDisplay.innerHTML = `✅ <span class="text-teal-700 font-bold">简历解析成功</span>: ${file.name}`;
+            } catch (error) {
+                currentUser.parsedResumeText = "";
+                if (fileNameDisplay) fileNameDisplay.innerHTML = `❌ <span class="text-red-500 font-bold">解析失败</span>: ${error.message}`;
+                showToast("文件解析失败: " + error.message, 'error');
+            }
+        }
+
+        // --- 拦截表单提交 ---
+        document.getElementById('profile-form')?.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const config = getAPIConfig();
+            if(!config.key) { showToast("<b>缺少 API Key：</b><br>请在页面右上角的输入框中填写您选择的模型的 API Key。", 'error'); return; }
+            localStorage.setItem('api_key', config.key);
+            localStorage.setItem('api_provider', config.provider);
+
+            if(!currentUser.parsedResumeText) { showToast("请先上传您的正式简历 (PDF/TXT)，以便 AI 进行分析。", 'error'); return; }
+
+            // 增加安全提取，防止因 HTML 未同步导致的属性读取 null 崩溃
+            currentUser.name = document.getElementById('input-name')?.value || "申请人";
+            currentUser.major = document.getElementById('input-major')?.value || "未指定";
+            
+            currentUser.gpa = parseFloat(document.getElementById('input-gpa')?.value || "0");
+            currentUser.gpaScale = parseFloat(document.getElementById('input-gpa-scale')?.value || "4.0");
+            
+            currentUser.direction = document.getElementById('input-direction')?.value || "未指定";
+            
+            const tierSelect = document.getElementById('input-univ-tier');
+            if (tierSelect) {
+                currentUser.univTier = parseInt(tierSelect.value || "85");
+                currentUser.univTierDesc = tierSelect.options[tierSelect.selectedIndex]?.text || "默认高校梯队";
+            } else {
+                currentUser.univTier = 85;
+                currentUser.univTierDesc = "默认高校梯队";
+            }
+
+            currentUser.supplementaryInfo = document.getElementById('input-supplementary')?.value || "";
+            currentUser.dreamSchools = document.getElementById('input-dream-schools')?.value || "无特定要求";
+
+            const loadDesc = config.provider === 'gemini' 
+                ? "正联网为您检索 12 个最优项目。这可能需要 20-40 秒，请耐心等待。" 
+                : "正在调用大语言模型进行评估与精选。这可能需要十几秒的时间，请耐心等待。";
+            showGlobalLoading("AI 正在深度分析与匹配...", loadDesc);
+            
+            try {
+                const programsJSON = await searchProgramsViaAPI(currentUser, config);
+                currentFilteredPrograms = programsJSON; 
+                updateDashboardUI();
+                document.getElementById('input-view')?.classList.add('hidden');
+                document.getElementById('dashboard-view')?.classList.remove('hidden');
+            } catch (error) {
+                let failReason = error.message;
+                if(failReason.includes('401') || failReason.includes('invalid_api_key')) failReason = "API 密钥无效或未授权。请检查页面右上角填写的 API Key 是否正确。";
+                else if (failReason.includes('429') || failReason.includes('insufficient_quota')) failReason = "该 API Key 的账户余额/免费额度已耗尽 (Insufficient Quota)。请充值或切换模型。";
+                showToast(`<b>生成中断：</b><br><span class="text-xs text-red-400 mt-2 block leading-relaxed">错误详情: ${failReason}</span>`, 'error');
+            } finally {
+                hideGlobalLoading();
+            }
+        });
+
+        function resetApp() { 
+            document.getElementById('dashboard-view')?.classList.add('hidden'); 
+            document.getElementById('input-view')?.classList.remove('hidden'); 
+        }
+
+        // --- ⭐️ 终极防断层打印功能 ---
+        function printReport() {
+            const grid = document.getElementById('program-grid');
+            if (grid) grid.innerHTML = currentFilteredPrograms.map(p => createProgramCardHTML(p)).join('');
+            
+            const tabs = document.getElementById('tier-tabs'); if (tabs) tabs.style.display = 'none';
+            const banner = document.getElementById('print-banner'); if (banner) banner.classList.remove('hidden');
+            
+            if (radarChartInstance) {
+                const chartImg = document.getElementById('print-chart-img');
+                const canvas = document.getElementById('profileRadarChart');
+                if (chartImg && canvas) {
+                    chartImg.src = radarChartInstance.toBase64Image(); 
+                    chartImg.classList.remove('hidden');
+                    canvas.style.display = 'none'; 
+                }
+            }
+
+            window.dispatchEvent(new Event('resize'));
+            
+            setTimeout(() => { 
+                try { 
+                    window.print(); 
+                } catch (e) { 
+                    console.log("Print dialog blocked by browser sandbox."); 
+                } 
+            }, 800); 
+        }
+
+        function exitPrintMode() {
+            const banner = document.getElementById('print-banner'); if (banner) banner.classList.add('hidden');
+            const tabs = document.getElementById('tier-tabs'); if (tabs) tabs.style.display = 'flex';
+            
+            const chartImg = document.getElementById('print-chart-img');
+            const canvas = document.getElementById('profileRadarChart');
+            if (chartImg) chartImg.classList.add('hidden');
+            if (canvas) canvas.style.display = 'block';
+
+            const activeTabBtn = document.querySelector('.tab-btn.active');
+            if (activeTabBtn) filterPrograms(activeTabBtn.id.replace('btn-', ''));
+        }
+
+        // --- 核心检索逻辑 ---
+        async function searchProgramsViaAPI(user, config) {
+            const systemPrompt = `You are a top-tier US Grad School Admissions Consultant. You MUST return a JSON object containing a "programs" array. NO markdown formatting. NO conversational text.`;
+            
+            const userPrompt = `
+                任务：为这位学生寻找 12 个真实的美国硕士项目。
+                
+                【学生画像】
+                姓名：${user.name}
+                GPA：${user.gpa} / ${user.gpaScale}
+                本科院校背景：${user.univTierDesc}
+                目标申请方向：【${user.direction}】
+                【重点关注院校】：${user.dreamSchools} (必须优先在这几所大学中寻找相关项目，名额不够再找其他Top30)
+                专业背景：${user.major}
+                【简历 (硬实力)】: ${user.parsedResumeText}
+                【补充软性背景】: ${user.supplementaryInfo || '无'}
+
+                【操作要求】
+                1. 挑选：4个冲刺档(reach), 4个稳妥档(match), 4个保底档(safety)。
+                2. 输出格式要求为 JSON。格式如下：
+                {
+                  "programs": [
+                    {
+                      "id": "简短唯一英文id",
+                      "tier": "reach 或 match 或 safety",
+                      "univ": "大学英文名称",
+                      "name": "项目英文全称",
+                      "school": "所属学院名称",
+                      "description": "【客观】该项目的基础客观介绍（如课程设置核心、项目时长、地理位置等，50字左右中文）",
+                      "matchReason": "【主观】中文详细匹配理由，说明学生经历如何与该项目契合",
+                      "reqs": ["中文核心要求1", "中文核心要求2", "中文核心要求3"]
+                    }
+                  ]
+                }
+            `;
+
+            const rawText = await callLLM(systemPrompt, userPrompt, config);
+            
+            const match = rawText.match(/\{[\s\S]*\}/);
+            if (!match) throw new Error("AI 返回的数据中找不到合法的 JSON 结构。");
+            
+            try {
+                const parsedJSON = JSON.parse(match[0]);
+                const programsArray = parsedJSON.programs || parsedJSON; 
+                if (!Array.isArray(programsArray) || programsArray.length === 0) throw new Error("数组为空");
+                return programsArray;
+            } catch (e) {
+                console.error(rawText);
+                throw new Error("AI 返回的 JSON 格式内部有语法错误，无法解析。");
+            }
+        }
+
+        // --- UI 更新与渲染 ---
+        function updateDashboardUI() {
+            const safeScale = (isNaN(currentUser.gpaScale) || currentUser.gpaScale === 0) ? 4.0 : currentUser.gpaScale;
+            document.getElementById('dynamic-summary').innerHTML = `<strong>${currentUser.name}</strong> 你好，AI 已分析了您的背景。基于您的 <strong>GPA (${currentUser.gpa}/${safeScale})</strong> 与 <strong>“${currentUser.direction}”</strong> 申请方向，出具了这份兼顾学术与特质的定制报告。`;
+            document.getElementById('score-dir-display').innerText = currentUser.direction;
+            document.getElementById('dream-schools-display').innerText = currentUser.dreamSchools;
+            
+            const scores = calculateProfileScores(currentUser);
+            renderRadarChart(scores);
+            
+            filterPrograms('reach'); 
+        }
+
+        function renderRadarChart(scores) {
+            const ctx = document.getElementById('profileRadarChart').getContext('2d');
+            if (radarChartInstance) radarChartInstance.destroy();
+            radarChartInstance = new Chart(ctx, {
+                type: 'radar',
+                data: {
+                    labels: ['院校背景', '学术 GPA', '量化与硬技能', '科研与专业经历', '领导力与特质'],
+                    datasets: [{
+                        label: `竞争力指数`,
+                        data: scores,
+                        backgroundColor: 'rgba(15, 118, 110, 0.2)', 
+                        borderColor: 'rgba(15, 118, 110, 1)', 
+                        pointBackgroundColor: 'rgba(15, 118, 110, 1)', 
+                        borderWidth: 2,
+                    }]
+                },
+                options: { 
+                    responsive: true, 
+                    maintainAspectRatio: false, 
+                    animation: false, 
+                    scales: { 
+                        r: { 
+                            angleLines: { color: 'rgba(0,0,0,0.1)' }, 
+                            grid: { color: 'rgba(0,0,0,0.1)' }, 
+                            min: 0,
+                            max: 10,
+                            ticks: { stepSize: 2, display: true, color: '#94a3b8', backdropColor: 'transparent' } 
+                        } 
+                    }, 
+                    plugins: { 
+                        legend: { display: false },
+                        tooltip: { callbacks: { label: function(context) { return context.dataset.label + ': ' + context.parsed.r + ' / 10.0'; } } }
+                    } 
+                }
+            });
+        }
+
+        function filterPrograms(tier) {
+            document.querySelectorAll('.tab-btn').forEach(btn => { btn.classList.remove('active', 'bg-teal-700', 'text-white', 'border-teal-700'); btn.classList.add('bg-transparent', 'text-slate-600', 'border-slate-300'); });
+            const activeBtn = document.getElementById(`btn-${tier}`);
+            if(activeBtn) { activeBtn.classList.remove('bg-transparent', 'text-slate-600', 'border-slate-300'); activeBtn.classList.add('active'); }
+            const grid = document.getElementById('program-grid');
+            if (!grid) return;
+            const filteredData = currentFilteredPrograms.filter(p => p.tier === tier);
+            if(filteredData.length === 0) { grid.innerHTML = `<div class="col-span-1 md:col-span-2 text-center py-8 text-slate-500">此档位下未能检索到项目。</div>`; return; }
+            grid.innerHTML = filteredData.map(p => createProgramCardHTML(p)).join('');
+        }
+
+        function createProgramCardHTML(p) {
+            let reqsHtml = p.reqs.map(req => `<li class="mb-2 text-sm text-slate-600 leading-snug">${req}</li>`).join('');
+            const searchString = `${p.univ} ${p.name} graduate admissions official site`;
+            const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(searchString).replace(/%20/g, '+')}`;
+
+            return `
+                <div class="program-card bg-white rounded-xl p-6 border border-slate-200 flex flex-col h-full relative group">
+                    <div class="mb-4 relative z-10">
+                        <span class="inline-block px-3 py-1 rounded-full text-xs font-bold mb-3 ${p.tier === 'reach' ? 'bg-red-100 text-red-700' : p.tier === 'match' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}">
+                            ${p.tier === 'reach' ? '🚀 冲刺 (Reach)' : p.tier === 'match' ? '🎯 稳妥 (Match)' : '🛡️ 保底 (Safety)'}
+                        </span>
+                        <h3 class="text-xl font-bold text-slate-800">${p.univ}</h3>
+                        <div class="text-md font-semibold text-teal-700 mt-1">${p.name}</div>
+                        <div class="text-sm text-slate-500 mt-1 mb-3">🏫 ${p.school}</div>
+                        
+                        <div class="bg-blue-50/50 p-3 rounded-lg border border-blue-100 mb-3">
+                            <h4 class="text-xs font-bold text-blue-800 uppercase tracking-wider mb-1">📖 项目基本介绍</h4>
+                            <p class="text-sm text-slate-700 leading-relaxed">${p.description || '暂无详细介绍'}</p>
+                        </div>
+                    </div>
+                    
+                    <div class="mb-6 flex-grow relative z-10">
+                        <div class="bg-slate-50 p-4 rounded-lg border border-slate-100 mb-4">
+                            <h4 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">🎯 专属匹配逻辑</h4>
+                            <p class="text-sm text-slate-700 leading-relaxed">${p.matchReason}</p>
+                        </div>
+                        <div class="no-print">
+                            <h4 class="text-sm font-bold text-slate-800 flex justify-between items-center cursor-pointer hover:text-teal-600" onclick="toggleDetails('${p.id}')">
+                                <span>📝 核心要求 (点击展开)</span><span id="icon-${p.id}">＋</span>
+                            </h4>
+                            <ul id="req-${p.id}" class="req-list mt-3 hidden">${reqsHtml}</ul>
+                        </div>
+                        <div class="hidden print:block mt-4">
+                            <h4 class="text-sm font-bold text-slate-800 mb-2">📝 核心要求</h4>
+                            <ul class="req-list">${reqsHtml}</ul>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-auto pt-4 border-t border-slate-100 space-y-3 relative z-10 no-print">
+                        <button onclick="openAIModal('${p.id}')" class="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-teal-50 to-emerald-50 text-teal-800 border border-teal-200 py-2.5 rounded-lg font-bold hover:from-teal-100 hover:to-emerald-100 transition-all shadow-sm">
+                            ✨ AI 深度定制文书切入点
+                        </button>
+                        <a href="${searchUrl}" target="_blank" rel="noopener noreferrer" class="w-full flex items-center justify-center gap-2 bg-slate-800 text-white py-2 rounded-lg font-medium hover:bg-slate-700 transition-all shadow-sm text-sm">
+                            🔗 检索项目最新真实官网
+                        </a>
+                    </div>
+
+                    <div class="hidden print:block mt-4 pt-4 border-t border-slate-100 w-full">
+                        <p class="text-sm font-bold text-slate-800 mb-1">🔗 检索项目官网链接:</p>
+                        <a href="${searchUrl}" target="_blank" style="word-break: break-all; overflow-wrap: anywhere; display: block; line-height: 1.4;" class="text-xs text-blue-700 underline">
+                            ${searchUrl}
+                        </a>
+                    </div>
+                </div>
+            `;
+        }
+
+        function toggleDetails(id) {
+            const content = document.getElementById(`req-${id}`); const icon = document.getElementById(`icon-${id}`);
+            if (content.classList.contains('hidden')) { content.classList.remove('hidden'); icon.textContent = '－'; } else { content.classList.add('hidden'); icon.textContent = '＋'; }
+        }
+
+        // --- Dynamic SOP Personas & Generation ---
+        const modal = document.getElementById('aiModal');
+        
+        async function openAIModal(programId) {
+            const program = currentFilteredPrograms.find(p => p.id === programId);
+            if(!program) return;
+            activeProgramForSOP = program; 
+
+            const config = getAPIConfig();
+            if(!config.key) { showToast("缺少 API Key，无法生成文书策略。", 'error'); return; }
+
+            document.getElementById('aiModalSubtitle').innerText = `为 ${program.univ} 定制文书...`;
+            
+            document.getElementById('aiPersonaLoading').classList.remove('hidden');
+            document.getElementById('aiPersonaSelection').classList.add('hidden');
+            document.getElementById('aiLoading').classList.add('hidden');
+            document.getElementById('aiResultWrapper').classList.add('hidden');
+            document.getElementById('aiError').classList.add('hidden');
+            
+            modal?.classList.remove('hidden'); void modal?.offsetWidth;
+            modal?.classList.remove('opacity-0'); document.getElementById('aiModalContent')?.classList.remove('scale-95');
+
+            try {
+                const personas = await fetchDynamicPersonas(program, currentUser, config);
+                renderPersonaButtons(personas);
+                document.getElementById('aiPersonaLoading').classList.add('hidden');
+                document.getElementById('aiPersonaSelection').classList.remove('hidden');
+            } catch (err) {
+                let failReason = err.message;
+                if (failReason.includes('429')) failReason = "账户额度耗尽，请充值或更换 API Key。";
+                document.getElementById('aiPersonaLoading').classList.add('hidden');
+                document.getElementById('aiError').classList.remove('hidden');
+                document.getElementById('aiErrorMessage').innerText = "提取专属人设失败：" + failReason;
+            }
+        }
+
+        async function fetchDynamicPersonas(program, user, config) {
+            const sysPrompt = "You are an admissions expert. Return a JSON object with a 'personas' array.";
+            const userPrompt = `
+                基于以下申请者的真实简历，以及他要申请的项目（${program.univ} - ${program.name}），从简历中提取出 **4个截然不同但都极其真实的文书(SOP)写作切入角度/人设**。
+                【简历内容】：${user.parsedResumeText}
+                【补充信息】：${user.supplementaryInfo}
+                
+                必须返回如下 JSON 格式：
+                {
+                  "personas": [
+                    {
+                      "title": "简短人设标题(如：数据驱动的社会观察者)",
+                      "desc": "基于哪段具体经历来写的简短说明(如：结合XX研究所的数据分析经历，强调解决社会不平等)",
+                      "emoji": "一个合适的Emoji图标"
+                    }, ...（共4个）
+                  ]
+                }
+            `;
+            const rawText = await callLLM(sysPrompt, userPrompt, config);
+            const match = rawText.match(/\{[\s\S]*\}/);
+            if (!match) throw new Error("JSON 解析失败");
+            return JSON.parse(match[0]).personas;
+        }
+
+        function renderPersonaButtons(personas) {
+            const grid = document.getElementById('dynamic-persona-grid');
+            if(grid) grid.innerHTML = personas.map(p => `
+                <button onclick="triggerSOPGeneration('${p.title}')" class="p-4 border-2 border-slate-200 rounded-xl hover:border-teal-500 hover:bg-teal-50 transition-all text-left group">
+                    <div class="text-2xl mb-2">${p.emoji || '💡'}</div>
+                    <div class="font-bold text-slate-800 group-hover:text-teal-800">${p.title}</div>
+                    <div class="text-xs text-slate-500 mt-1">${p.desc}</div>
+                </button>
+            `).join('');
+        }
+
+        async function triggerSOPGeneration(personaTitle) {
+            document.getElementById('aiPersonaSelection').classList.add('hidden');
+            document.getElementById('aiLoading').classList.remove('hidden');
+            document.getElementById('aiModalSubtitle').innerText = `正在基于 [${personaTitle}] 人设撰写大纲...`;
+
+            try {
+                const htmlContent = await generateSOPWithAPI(activeProgramForSOP, currentUser, getAPIConfig(), personaTitle);
+                document.getElementById('aiResult').innerHTML = htmlContent;
+                document.getElementById('aiLoading').classList.add('hidden');
+                document.getElementById('aiResultWrapper').classList.remove('hidden');
+            } catch (error) {
+                document.getElementById('aiLoading').classList.add('hidden');
+                document.getElementById('aiError').classList.remove('hidden');
+                document.getElementById('aiErrorMessage').innerText = error.message;
+            }
+        }
+
+        async function generateSOPWithAPI(program, user, config, persona) {
+            const sysPrompt = "You are a master SOP writer. Output raw HTML fragments suitable for innerHTML injection (ONLY <h3>, <p>, <ul>, <li>, <strong>). NO markdown blocks, NO conversational text, NO JSON.";
+            const userPrompt = `
+            【目标院校项目】：${program.univ} - ${program.name} 
+            【申请者简历】：${user.parsedResumeText}
+            【补充背景】：${user.supplementaryInfo || '(无)'}
+            
+            【本次文书强制设定的独特人设】：${persona}
+
+            【任务】：
+            请为这位申请者构思 3-4 个极其有深度的文书段落切入点。
+            1. 拒绝千篇一律的流水账。必须紧密围绕指定的“独特人设”进行延展。
+            2. 挑出他简历中**最符合该人设**的一两段具体经历进行放大，并说明这段经历如何培养了适合该项目的素质。
+            3. 直接输出原生的 HTML 排版代码，使用 <h3> 为小标题，<p> 和 <ul> 为内容。不要输出任何解释性废话。中文。
+            `;
+            
+            const rawText = await callLLM(sysPrompt, userPrompt, config);
+            return rawText.replace(/^```html\s*/gi, '').replace(/\s*```$/gi, '').trim();
+        }
+
+        function copySOPToClipboard() {
+            const contentDiv = document.getElementById('aiResult');
+            const textToCopy = contentDiv.innerText; 
+            const textarea = document.createElement('textarea'); textarea.value = textToCopy; document.body.appendChild(textarea); textarea.select();
+            try { document.execCommand('copy'); showToast("✅ 文书灵感已成功复制到剪贴板！", 'success'); } catch (err) { showToast("复制失败，请尝试手动框选文本复制。", 'error'); }
+            document.body.removeChild(textarea);
+        }
+
+        function showGlobalLoading(title, desc) { 
+            const el1 = document.getElementById('loadingTitle'); if(el1) el1.innerText = title; 
+            const el2 = document.getElementById('loadingDesc'); if(el2) el2.innerText = desc; 
+            const el3 = document.getElementById('globalLoading'); 
+            if(el3) { el3.classList.remove('hidden'); setTimeout(() => el3.classList.remove('opacity-0'), 10); }
+        }
+        function hideGlobalLoading() { 
+            const el = document.getElementById('globalLoading'); 
+            if(el) { el.classList.add('opacity-0'); setTimeout(() => el.classList.add('hidden'), 300); }
+        }
+        function closeModal() { 
+            const modal = document.getElementById('aiModal'); 
+            if(modal) { modal.classList.add('opacity-0'); document.getElementById('aiModalContent')?.classList.add('scale-95'); setTimeout(() => modal.classList.add('hidden'), 300); }
+        }
+        document.getElementById('aiModal')?.addEventListener('click', (e) => { if (e.target === document.getElementById('aiModal')) closeModal(); });
+
+    </script>
+</body>
+</html>
